@@ -429,7 +429,12 @@ function compile(src,vars){
   const isOp=v=>toks[i]&&toks[i].t==='op'&&toks[i].v===v;
   const expect=v=>{if(!isOp(v))throw new Error(`Expected "${v}"`);i++;};
   function expr(){let a=term();while(isOp('+')||isOp('-')){const op=toks[i++].v,b=term(),l=a;a=op==='+'?(e=>l(e)+b(e)):(e=>l(e)-b(e));}return a;}
-  function term(){let a=unary();while(isOp('*')||isOp('/')){const op=toks[i++].v,b=unary(),l=a;a=op==='*'?(e=>l(e)*b(e)):(e=>l(e)/b(e));}return a;}
+  /* implicit multiplication: "2r", "r(1 - r^2)", "(a)(b)" read as products */
+  const startsPrimary=()=>toks[i]&&(toks[i].t==='num'||toks[i].t==='id'||(toks[i].t==='op'&&toks[i].v==='('));
+  function term(){let a=unary();
+    for(;;){if(isOp('*')||isOp('/')){const op=toks[i++].v,b=unary(),l=a;a=op==='*'?(e=>l(e)*b(e)):(e=>l(e)/b(e));}
+      else if(startsPrimary()){const b=power(),l=a;a=e=>l(e)*b(e);}else break;}
+    return a;}
   function unary(){if(isOp('-')){i++;const a=unary();return e=>-a(e);}if(isOp('+')){i++;return unary();}return power();}
   function power(){const b=primary();if(isOp('^')||isOp('**')){i++;const x=unary();return e=>Math.pow(b(e),x(e));}return b;}
   function primary(){
@@ -438,7 +443,7 @@ function compile(src,vars){
     if(tk.t==='num'){i++;const v=tk.v;return()=>v;}
     if(tk.t==='id'){
       i++;const name=tk.v;
-      if(isOp('(')){
+      if(isOp('(')&&(name in FUNCS||!(vars.includes(name)||name in CONSTS))){
         const fn=FUNCS[name];if(!fn)throw new Error(`Unknown function "${name}"`);
         i++;const args=[];
         if(!isOp(')')){args.push(expr());while(isOp(',')){i++;args.push(expr());}}
