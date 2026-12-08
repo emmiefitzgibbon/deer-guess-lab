@@ -126,11 +126,17 @@ code{font-family:var(--font-mono);font-size:12px}
       <label class="f">Preset
         <select id="preset"></select>
       </label>
-      <div class="eq"><span>ẋ =</span><input id="fx" class="mono" type="text" spellcheck="false"></div>
-      <div class="eq"><span>ẏ =</span><input id="fy" class="mono" type="text" spellcheck="false"></div>
+      <div class="seg full" id="coord" style="margin-bottom:8px">
+        <button data-v="cart" aria-pressed="true">Cartesian (x, y)</button>
+        <button data-v="polar" aria-pressed="false">Polar (r, θ)</button>
+      </div>
+      <div class="eq"><span id="lfx">ẋ =</span><input id="fx" class="mono" type="text" spellcheck="false"></div>
+      <div class="eq"><span id="lfy">ẏ =</span><input id="fy" class="mono" type="text" spellcheck="false"></div>
+      <p id="coordNote" class="hint" hidden style="margin:2px 0 6px">Write ṙ and θ̇ using r and θ (type θ or theta; x, y, t also work). The plot, ranges and IC stay in x, y; the lab converts with ẋ = ṙ cos θ − r θ̇ sin θ, ẏ = ṙ sin θ + r θ̇ cos θ.</p>
       <label class="f">Parameters
         <input id="params" class="mono" type="text" spellcheck="false" placeholder="mu = 1, c = 0.2">
       </label>
+      <div id="paramSliders" hidden></div>
       <div class="grid2">
         <label class="f">x range<span class="row" style="flex-wrap:nowrap"><input id="dx0" type="number" step="any"><input id="dx1" type="number" step="any"></span></label>
         <label class="f">y range<span class="row" style="flex-wrap:nowrap"><input id="dy0" type="number" step="any"><input id="dy1" type="number" step="any"></span></label>
@@ -458,7 +464,7 @@ function parseParams(s){
     if(!part.trim())continue;
     const m=part.match(/^\s*([A-Za-z_]\w*)\s*=\s*(.+)$/);
     if(!m)throw new Error(`Parameter "${part.trim()}" should look like name = value`);
-    if(['x','y','t'].includes(m[1]))throw new Error(`"${m[1]}" is reserved for the state or time`);
+    if(['x','y','t','r','theta','th'].includes(m[1]))throw new Error(`"${m[1]}" is reserved for the state, polar angle/radius or time`);
     names.push(m[1]);values.push(compile(m[2],[])([]));
   }
   return {names,values};
@@ -486,11 +492,24 @@ const PRESETS={
   unstab:{name:'Linear spiral source (expanding)',f:'a*x - y',g:'x + a*y',params:'a = 0.15',dom:[-6,6,-6,6],T:18,N:150,ic:[0.3,0],ctrl:[]},
   toggle:{name:'Genetic toggle switch (bistable)',f:'a/(1 + y^n) - x',g:'a/(1 + x^n) - y',params:'a = 4, n = 3',dom:[0,5,0,5],T:10,N:120,ic:[1,1.2],ctrl:[]},
   fourwell:{name:'Four-well gradient flow',f:'-4*x*(x^2 - 1) - 0.5*y',g:'-4*y*(y^2 - 1) - 0.5*x',params:'',dom:[-2,2,-2,2],T:5,N:120,ic:[0.1,1.9],ctrl:[]},
+  cycle:{name:'Tunable limit cycle (attraction k, shear b)',f:'k*(1 - x^2 - y^2)*x - (w + b*(1 - x^2 - y^2))*y + A*cos(W*t)',g:'k*(1 - x^2 - y^2)*y + (w + b*(1 - x^2 - y^2))*x',params:'k = 0.1, b = 1, w = 1, A = 0, W = 1.3',dom:[-2,2,-2,2],T:25,N:250,ic:[1.6,0],ctrl:[],
+    sliders:[{n:'k',label:'Attraction k (log scale)',min:-3,max:0.5,step:0.01,log:true},{n:'b',label:'Shear b',min:0,max:4,step:0.05}]},
+  kepr:{name:'Kepler orbit, radial motion (Hamiltonian, shear)',f:'y',g:'L^2/x^3 - 1/x^2',params:'L = 1',dom:[0.25,3.5,-1.6,1.6],T:60,N:600,ic:[0.6,0],ctrl:[],
+    sliders:[{n:'L',label:'Angular momentum L',min:0.6,max:1.4,step:0.01}]},
+  mlecar:{name:'Morris–Lecar neuron (V in mV, t in ms)',f:'(I - gL*(x - VL) - gCa*0.5*(1 + tanh((x - V1)/V2))*(x - VCa) - gK*y*(x - VK))/C',
+    g:'phi*(0.5*(1 + tanh((x - V3)/V4)) - y)*cosh((x - V3)/(2*V4))',
+    params:'I = 90, C = 20, gL = 2, VL = -60, gCa = 4.4, VCa = 120, gK = 8, VK = -84, V1 = -1.2, V2 = 18, V3 = 2, V4 = 30, phi = 0.04',
+    dom:[-70,50,-0.05,0.6],T:400,N:1000,ic:[-40,0.1],ctrl:[],sliders:[{n:'I',label:'Drive current I (µA/cm²)',min:40,max:150,step:1}]},
+  osc_rnn:{name:'Oscillatory RNN unit (coRNN / UnICORNN style)',f:'y',g:'-tanh(w*x + c) - a*x - eps*y',params:'w = 2, c = 0, a = 0.5, eps = 0',
+    dom:[-4,4,-3,3],T:60,N:600,ic:[2.5,0],ctrl:[],
+    sliders:[{n:'w',label:'Weight w (nonlinearity, shear)',min:0,max:5,step:0.05},{n:'eps',label:'Damping ε (0 = Hamiltonian)',min:0,max:0.5,step:0.005}]},
   anharm:{name:'Hardening oscillator (undamped)',f:'y',g:'-x - x^3',params:'',dom:[-2,2,-3,3],T:12,N:120,ic:[1.2,0],ctrl:[]},
   selkov:{name:'Sel’kov glycolysis',f:'-x + a*y + x^2*y',g:'b - a*y - x^2*y',params:'a = 0.08, b = 0.6',dom:[0,3,0,3],T:40,N:250,ic:[0.5,2.5],ctrl:[]},
   fduff:{name:'Forced Duffing (chaotic, time-dependent)',f:'y',g:'x - x^3 - d*y + A*cos(w*t)',params:'d = 0.25, A = 0.3, w = 1',dom:[-2,2,-2,2],T:30,N:400,ic:[0.5,0],ctrl:[]},
   sep:{name:'Undamped pendulum near the separatrix',f:'y',g:'-sin(x)',params:'',dom:[-7,7,-3,3],T:25,N:200,ic:[-3.1,0.05],ctrl:[]},
   gyre:{name:'Double gyre (time-dependent flow)',f:'-pi*A*sin(pi*(e*sin(w*t)*x^2 + (1 - 2*e*sin(w*t))*x))*cos(pi*y)',g:'pi*A*cos(pi*(e*sin(w*t)*x^2 + (1 - 2*e*sin(w*t))*x))*sin(pi*y)*(2*e*sin(w*t)*x + 1 - 2*e*sin(w*t))',params:'A = 0.1, e = 0.25, w = 0.6283',dom:[0,2,0,1],T:30,N:300,ic:[0.9,0.4],ctrl:[]},
+  polarlc:{name:'Limit cycle, written in polar (ṙ, θ̇)',coord:'polar',f:'k*r*(1 - r^2)',g:'w + b*(1 - r^2)',params:'k = 1, w = 1, b = 0',dom:[-2,2,-2,2],T:25,N:250,ic:[1.6,0],ctrl:[],
+    sliders:[{n:'k',label:'Radial attraction k',min:0.05,max:3,step:0.05},{n:'b',label:'Shear b (angular speed depends on r)',min:0,max:4,step:0.05}]},
   sir:{name:'SIR epidemic (S, I)',f:'-b*x*y',g:'b*x*y - g*y',params:'b = 3, g = 1',dom:[0,1,0,0.6],T:12,N:120,ic:[0.99,0.01],ctrl:[]},
   custom:{name:'Custom (edit the equations)'}
 };
@@ -503,7 +522,7 @@ const S={ic:[0.5,0],ctrl:[],anchors:new Set(),T:12,N:120,integ:'rk4',dom:{x0:-4,
   laser:{on:false,mode:'uniform',block:8,propose:'lle',cap:100},
   elk:{on:false,lam0:1,mode:'adaptive'},
   clip:{on:false,shape:'box',x0:-4,x1:4,y0:-4,y1:4,ccx:0,ccy:0,cr:4},clipMode:'scan',
-  tool:'ic',gmode:'drawn',param:'arc',blend:true,noise:0.35,seed:7,interval:450,maxIter:300,ghosts:true,sysVer:0,usesT:false};
+  tool:'ic',coord:'cart',gmode:'drawn',param:'arc',blend:true,noise:0.35,seed:7,interval:450,maxIter:300,ghosts:true,sysVer:0,usesT:false};
 let rhs=null, truth=null, truthDense=null, guessX=null, anchorAt=[];
 const runs={deer:null,quasi:null};
 const METHODS={deer:{label:'DEER',quasi:false,color:'deer'},quasi:{label:'Quasi-DEER',quasi:true,color:'quasi'}};
@@ -512,13 +531,19 @@ let playing=false,lastStepAt=0,dirty=true;
 /* ================= dynamics ================= */
 function buildSystem(){
   const {names,values}=parseParams($('params').value);
-  const vars=['x','y','t',...names];
-  const F=compile($('fx').value,vars),G=compile($('fy').value,vars);
-  const env=new Float64Array(vars.length);values.forEach((v,j)=>env[3+j]=v);
+  const polar=S.coord==='polar';
+  const vars=['x','y','t','r','theta','th',...names];
+  const src=v=>v.replace(/θ/g,'theta');
+  const F=compile(src($('fx').value),vars),G=compile(src($('fy').value),vars);
+  const env=new Float64Array(vars.length);values.forEach((v,j)=>env[6+j]=v);
   const test=[0,0];
-  const fn=(x,y,t,out)=>{env[0]=x;env[1]=y;env[2]=t;out[0]=F(env);out[1]=G(env);};
+  /* polar entries give (ṙ, θ̇) at r = |(x, y)|, θ = atan2(y, x); convert to (ẋ, ẏ) so everything downstream stays Cartesian */
+  const fn=polar
+    ?(x,y,t,out)=>{const r=Math.hypot(x,y),th=Math.atan2(y,x),c=Math.cos(th),sn=Math.sin(th);
+        env[0]=x;env[1]=y;env[2]=t;env[3]=r;env[4]=th;env[5]=th;const rd=F(env),td=G(env);out[0]=rd*c-r*td*sn;out[1]=rd*sn+r*td*c;}
+    :(x,y,t,out)=>{const r=Math.hypot(x,y),th=Math.atan2(y,x);env[0]=x;env[1]=y;env[2]=t;env[3]=r;env[4]=th;env[5]=th;out[0]=F(env);out[1]=G(env);};
   fn(0.3,0.2,0,test);
-  rhs=fn;S.sysSig=[$('fx').value,$('fy').value,$('params').value].join('|');S.usesT=/\bt\b/.test($('fx').value+' '+$('fy').value);S.sysVer++;
+  rhs=fn;S.sysSig=[$('fx').value,$('fy').value,$('params').value].join('|')+(polar?'|polar':'');S.usesT=/\bt\b/.test($('fx').value+' '+$('fy').value);S.sysVer++;
 }
 const k1=[0,0],k2=[0,0],k3=[0,0],k4=[0,0];
 function rkStep(x,y,t,dt,out){
@@ -2219,11 +2244,36 @@ for(const [k,p] of Object.entries(PRESETS)){const o=document.createElement('opti
 const DEFAULT_N=1000;   /* every preset uses this many steps; dt = T / N */
 function loadPreset(key){
   const p=PRESETS[key];if(!p.f)return;S.presetKey=key;setTimeout(()=>{if(typeof showElkSweep==='function')showElkSweep();},0);
-  $('fx').value=p.f;$('fy').value=p.g;$('params').value=p.params;
+  setCoord(p.coord||'cart');$('fx').value=p.f;$('fy').value=p.g;$('params').value=p.params;
   [$('dx0').value,$('dx1').value,$('dy0').value,$('dy1').value]=p.dom;
   $('T').value=p.T;$('N').value=DEFAULT_N;S.T=p.T;S.N=DEFAULT_N;
   S.ic=[...p.ic];S.ctrl=p.ctrl.map(c=>[...c]);S.anchors.clear();
+  buildParamSliders(p.sliders||[]);
   applySystem();
+}
+/* ---- optional per-preset parameter sliders: each edits one "name = value" entry of the Parameters box live ---- */
+let PSL=[];
+function getParam(n){const m=$('params').value.match(new RegExp('(?:^|[,;\\n])\\s*'+n+'\\s*=\\s*([^,;\\n]+)'));return m?parseFloat(m[1]):NaN;}
+function setParam(n,v){const box=$('params'),re=new RegExp('((?:^|[,;\\n])\\s*'+n+'\\s*=\\s*)([^,;\\n]+)');
+  box.value=re.test(box.value)?box.value.replace(re,(_,a)=>a+v):(box.value.trim()?box.value+', ':'')+n+' = '+v;}
+function fmtP(v){return Math.abs(v)>=0.1||v===0?(+v.toFixed(3)).toString():v.toPrecision(2);}
+function buildParamSliders(spec){
+  const box=$('paramSliders');box.innerHTML='';PSL=spec;box.hidden=!spec.length;
+  for(const sp of spec){
+    const lab=document.createElement('label');lab.className='f';
+    lab.innerHTML=`${sp.label} <span class="mono" id="psv_${sp.n}"></span><input id="ps_${sp.n}" type="range" min="${sp.min}" max="${sp.max}" step="${sp.step}">`;
+    box.appendChild(lab);
+    $('ps_'+sp.n).addEventListener('input',e=>{
+      const v=sp.log?Math.pow(10,+e.target.value):+e.target.value,str=fmtP(v);
+      setParam(sp.n,str);$('psv_'+sp.n).textContent='= '+str;
+      try{buildSystem();$('sysErr').hidden=true;recompute();}catch(ex){$('sysErr').textContent=ex.message;$('sysErr').hidden=false;}
+    });
+  }
+  syncParamSliders();
+}
+function syncParamSliders(){
+  for(const sp of PSL){const v=getParam(sp.n),el=$('ps_'+sp.n);if(!el||!isFinite(v))continue;
+    el.value=sp.log?Math.log10(Math.max(v,1e-12)):v;$('psv_'+sp.n).textContent='= '+fmtP(v);}
 }
 function applySystem(){
   const err=$('sysErr');
@@ -2232,9 +2282,14 @@ function applySystem(){
     const d=[+$('dx0').value,+$('dx1').value,+$('dy0').value,+$('dy1').value];
     if(d.some(v=>!isFinite(v))||d[1]<=d[0]||d[3]<=d[2])throw new Error('Each range needs a lower value then a higher value');
     S.dom={x0:d[0],x1:d[1],y0:d[2],y1:d[3]};S.view={...S.dom};S.clip={...S.clip,...fitClip(S.dom)};syncClipInputs();
-    err.hidden=true;S.anchors.clear();recompute();
+    err.hidden=true;S.anchors.clear();syncParamSliders();recompute();
   }catch(ex){err.textContent=ex.message;err.hidden=false;}
 }
+function setCoord(v){S.coord=v;const pol=v==='polar';
+  for(const b of $('coord').querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.v===v));
+  $('lfx').textContent=pol?'ṙ =':'ẋ =';$('lfy').textContent=pol?'θ̇ =':'ẏ =';$('coordNote').hidden=!pol;}
+$('coord').addEventListener('click',e=>{const b=e.target.closest('button');if(!b||b.dataset.v===S.coord)return;setCoord(b.dataset.v);$('preset').value='custom';
+  toast(b.dataset.v==='polar'?'Polar: edit ṙ and θ̇ in terms of r and θ, then press Apply.':'Cartesian: edit ẋ and ẏ in terms of x and y, then press Apply.');});
 $('preset').addEventListener('change',e=>loadPreset(e.target.value));
 $('apply').addEventListener('click',applySystem);
 for(const id of ['fx','fy','params','dx0','dx1','dy0','dy1'])$(id).addEventListener('keydown',e=>{if(e.key==='Enter'){applySystem();}});
