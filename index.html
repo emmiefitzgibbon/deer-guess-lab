@@ -527,17 +527,26 @@ const S={ic:[0.5,0],ctrl:[],anchors:new Set(),T:12,N:120,integ:'rk4',dom:{x0:-4,
   laser:{on:false,mode:'uniform',block:8,propose:'lle',cap:100},
   elk:{on:false,lam0:1,mode:'adaptive'},
   clip:{on:false,shape:'box',x0:-4,x1:4,y0:-4,y1:4,ccx:0,ccy:0,cr:4},clipMode:'scan',
-  tool:'ic',coord:'cart',gmode:'drawn',param:'arc',blend:true,noise:0.35,seed:7,interval:450,maxIter:300,ghosts:true,sysVer:0,usesT:false};
+  tool:'ic',coord:'cart',autoP:new Set(),gmode:'drawn',param:'arc',blend:true,noise:0.35,seed:7,interval:450,maxIter:300,ghosts:true,sysVer:0,usesT:false};
 let rhs=null, truth=null, truthDense=null, guessX=null, anchorAt=[];
 const runs={deer:null,quasi:null};
 const METHODS={deer:{label:'DEER',quasi:false,color:'deer'},quasi:{label:'Quasi-DEER',quasi:true,color:'quasi'}};
 let playing=false,lastStepAt=0,dirty=true;
 
 /* ================= dynamics ================= */
+const RESERVED=['x','y','t','r','theta','th'];
+/* any name in the equations that is not a state, function or constant becomes a parameter (= 1) with its own slider */
+function detectConstants(){
+  const known=new Set([...RESERVED,...parseParams($('params').value).names]),added=[];
+  for(const id of ['fx','fy'])for(const tk of tokenize($(id).value.replace(/θ/g,'theta')))
+    if(tk.t==='id'&&!known.has(tk.v)&&!(tk.v in FUNCS)&&!(tk.v in CONSTS)){known.add(tk.v);added.push(tk.v);setParam(tk.v,'1');}
+  for(const n of added)S.autoP.add(n);
+  if(added.length)toast(`New constant${added.length>1?'s':''} ${added.join(', ')} = 1: use the slider or edit Parameters.`);
+}
 function buildSystem(){
   const {names,values}=parseParams($('params').value);
   const polar=S.coord==='polar';
-  const vars=['x','y','t','r','theta','th',...names];
+  const vars=[...RESERVED,...names];
   const src=v=>v.replace(/θ/g,'theta');
   const F=compile(src($('fx').value),vars),G=compile(src($('fy').value),vars);
   const env=new Float64Array(vars.length);values.forEach((v,j)=>env[6+j]=v);
@@ -2262,7 +2271,20 @@ function getParam(n){const m=$('params').value.match(new RegExp('(?:^|[,;\\n])\\
 function setParam(n,v){const box=$('params'),re=new RegExp('((?:^|[,;\\n])\\s*'+n+'\\s*=\\s*)([^,;\\n]+)');
   box.value=re.test(box.value)?box.value.replace(re,(_,a)=>a+v):(box.value.trim()?box.value+', ':'')+n+' = '+v;}
 function fmtP(v){return Math.abs(v)>=0.1||v===0?(+v.toFixed(3)).toString():v.toPrecision(2);}
-function buildParamSliders(spec){
+let PSPEC=[];
+function buildParamSliders(spec){PSPEC=spec;S.autoP=new Set();refreshParamSliders(true);}
+/* preset sliders, plus an automatic slider for each detected constant (and for every parameter of a custom system) */
+function autoRange(v){const m=2*Math.max(Math.abs(v),1);return{min:-m,max:m,step:m/200};}
+function refreshParamSliders(force){
+  let names=[];try{names=parseParams($('params').value).names;}catch(e){}
+  const custom=$('preset').value==='custom',spec=PSPEC.filter(sp=>names.includes(sp.n));
+  for(const n of names){if(spec.some(sp=>sp.n===n)||!(custom||S.autoP.has(n)))continue;
+    const old=PSL.find(sp=>sp.n===n&&sp.auto),v=getParam(n);
+    spec.push(old&&v>=old.min&&v<=old.max?old:{n,label:`Constant ${n}`,auto:true,...autoRange(isFinite(v)?v:1)});}
+  if(!force&&spec.length===PSL.length&&spec.every((sp,k)=>sp===PSL[k])){syncParamSliders();return;}
+  drawParamSliders(spec);
+}
+function drawParamSliders(spec){
   const box=$('paramSliders');box.innerHTML='';PSL=spec;box.hidden=!spec.length;
   for(const sp of spec){
     const lab=document.createElement('label');lab.className='f';
@@ -2283,11 +2305,11 @@ function syncParamSliders(){
 function applySystem(){
   const err=$('sysErr');
   try{
-    buildSystem();
+    detectConstants();buildSystem();
     const d=[+$('dx0').value,+$('dx1').value,+$('dy0').value,+$('dy1').value];
     if(d.some(v=>!isFinite(v))||d[1]<=d[0]||d[3]<=d[2])throw new Error('Each range needs a lower value then a higher value');
     S.dom={x0:d[0],x1:d[1],y0:d[2],y1:d[3]};S.view={...S.dom};S.clip={...S.clip,...fitClip(S.dom)};syncClipInputs();
-    err.hidden=true;S.anchors.clear();syncParamSliders();recompute();
+    err.hidden=true;S.anchors.clear();refreshParamSliders();recompute();
   }catch(ex){err.textContent=ex.message;err.hidden=false;}
 }
 function setCoord(v){S.coord=v;const pol=v==='polar';
